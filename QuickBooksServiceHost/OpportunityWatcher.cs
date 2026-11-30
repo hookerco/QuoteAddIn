@@ -25,6 +25,8 @@ namespace QuickBooksServiceHost
         private readonly HttpClient http;
         private readonly CancellationTokenSource stop = new CancellationTokenSource();
         private readonly Thread thread;
+        private readonly ISet<string> freightItems = OpportunityOrderValue.ExcludedItems(
+            Environment.GetEnvironmentVariable("QB_OPPORTUNITY_FREIGHT_ITEMS"));
         private string lastStatus;
         private static readonly Regex Marker = new Regex(@"(?<![A-Za-z0-9])WB-[a-f0-9]{32}(?![A-Za-z0-9])");
 
@@ -179,19 +181,34 @@ namespace QuickBooksServiceHost
 
         private object[] FindDocuments(dynamic rp, string ticket, Dictionary<string, object> task)
         {
-            string type = (string)task["kind"] == "estimate" ? "Estimate" : "SalesOrder";
+            bool salesOrder = (string)task["kind"] == "order";
+            string type = salesOrder ? "SalesOrder" : "Estimate";
             var query = new XElement(type + "QueryRq", new XElement("RefNumber", (string)task["reference"]),
-                new[] { "TxnID", "TxnDate", "RefNumber", "CustomerRef" }.Select(n => new XElement("IncludeRetElement", n)));
+                salesOrder ? new XElement("IncludeLineItems", "true") : null,
+                salesOrder ? null : new[] { "TxnID", "TxnDate", "RefNumber", "CustomerRef" }
+                    .Select(n => new XElement("IncludeRetElement", n)));
             string request = "<?xml version=\"1.0\"?><?qbxml version=\"13.0\"?>" +
                 new XElement("QBXML", new XElement("QBXMLMsgsRq", new XAttribute("onError", "stopOnError"), query));
             var response = XDocument.Parse((string)rp.ProcessRequest(ticket, request)).Descendants(type + "QueryRs").Single();
             string code = (string)response.Attribute("statusCode");
             if (code != "0" && code != "1") throw new InvalidDataException("Document lookup failed.");
-            return response.Elements(type + "Ret").Select(doc => (object)new {
-                key = TransactionKey(doc.Element("TxnID").Value),
-                reference = doc.Element("RefNumber").Value,
-                date = doc.Element("TxnDate").Value,
-                customer = (string)doc.Element("CustomerRef")?.Element("FullName") ?? ""
+            var itemKinds = new Dictionary<string, string>();
+            return response.Elements(type + "Ret").Select(doc =>
+            {
+                var match = new Dictionary<string, string>
+                {
+                    ["key"] = TransactionKey(doc.Element("TxnID").Value),
+                    ["reference"] = doc.Element("RefNumber").Value,
+                    ["date"] = doc.Element("TxnDate").Value,
+                    ["customer"] = (string)doc.Element("CustomerRef")?.Element("FullName") ?? ""
+                };
+                if (salesOrder)
+                {
+                    match["net_amount"] = OrderNetAmount((object)rp, ticket, doc, itemKinds);
+                    string marker = WorkbenchMarker(doc);
+                    if (marker != null) match["marker"] = marker;
+                }
+                return (object)match;
             }).ToArray();
         }
 
@@ -199,6 +216,7 @@ namespace QuickBooksServiceHost
         {
             string iterator = null;
             DateTime latest = from;
+            var itemKinds = new Dictionary<string, string>();
             do
             {
                 stop.Token.ThrowIfCancellationRequested();
@@ -219,7 +237,7 @@ namespace QuickBooksServiceHost
                 {
                     var modified = DateTimeOffset.Parse((string)order.Element("TimeModified"), CultureInfo.InvariantCulture).Date;
                     if (modified > latest) latest = modified;
-                    Notify(order);
+                    Notify((object)rp, ticket, order, itemKinds);
                 }
                 if (((int?)response.Attribute("iteratorRemainingCount") ?? 0) == 0) break;
                 iterator = (string)response.Attribute("iteratorID");
@@ -235,15 +253,47 @@ namespace QuickBooksServiceHost
                     company.ToUpperInvariant() + "|" + txn))).Replace("-", "").ToLowerInvariant();
         }
 
-        private void Notify(XElement order)
+        private string OrderNetAmount(dynamic rp, string ticket, XElement order, Dictionary<string, string> kinds)
+        {
+            return OpportunityOrderValue.NetAmount(order, freightItems, item =>
+            {
+                string id = (string)item.Element("ListID");
+                if (string.IsNullOrEmpty(id)) return null;
+                if (kinds.TryGetValue(id, out string kind)) return kind;
+                var query = new XElement("ItemQueryRq", new XElement("ListID", id));
+                string request = "<?xml version=\"1.0\"?><?qbxml version=\"13.0\"?>" +
+                    new XElement("QBXML", new XElement("QBXMLMsgsRq", new XAttribute("onError", "stopOnError"), query));
+                var response = XDocument.Parse((string)rp.ProcessRequest(ticket, request)).Descendants("ItemQueryRs").Single();
+                kind = (string)response.Attribute("statusCode") == "0"
+                    ? response.Elements().SingleOrDefault(element => (string)element.Element("ListID") == id)?.Name.LocalName
+                    : null;
+                kinds[id] = kind;
+                return kind;
+            });
+        }
+
+        private static string WorkbenchMarker(XElement order)
         {
             var ids = new HashSet<string>();
             foreach (var field in order.Elements("Memo").Concat(order.Descendants("SalesOrderLineRet").Elements("Desc")))
                 foreach (Match match in Marker.Matches(field.Value)) ids.Add(match.Value);
+            return ids.Count == 1 ? ids.Single() : null;
+        }
+
+        private void Notify(object rp, string ticket, XElement order, Dictionary<string, string> itemKinds)
+        {
+            string marker = WorkbenchMarker(order);
             string txn = (string)order.Element("TxnID");
-            if (ids.Count != 1 || string.IsNullOrEmpty(txn)) return;
+            if (marker == null || string.IsNullOrEmpty(txn)) return;
             string key = TransactionKey(txn);
-            string json = "{\"marker\":\"" + ids.Single() + "\",\"order_key\":\"" + key + "\"}";
+            string json = new JavaScriptSerializer().Serialize(new
+            {
+                marker,
+                order_key = key,
+                net_amount = OrderNetAmount(rp, ticket, order, itemKinds),
+                reference = (string)order.Element("RefNumber"),
+                date = (string)order.Element("TxnDate")
+            });
             using (var content = new StringContent(json, Encoding.UTF8, "application/json"))
             using (var response = http.PostAsync(endpoint, content, stop.Token).GetAwaiter().GetResult())
                 response.EnsureSuccessStatusCode();

@@ -23,5 +23,6 @@
     QB_OPPORTUNITY_COMPUTER = ''
     QB_OPPORTUNITY_COMPANY = ''     # Full .QBW path as seen by that workstation.
     QB_OPPORTUNITY_SINCE = ''       # YYYY-MM-DD in the QuickBooks company clock.
+    QB_OPPORTUNITY_FREIGHT_ITEMS = '' # Optional exact item names separated by semicolons.
     QB_OPPORTUNITY_TOKEN_FILE = ''  # Restricted file containing the Workbench conversion token.
 }

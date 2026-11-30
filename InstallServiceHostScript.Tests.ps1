@@ -200,6 +200,7 @@ function Run-Scenario([string]$Name) {
                     QB_OPPORTUNITY_COMPUTER=$env:COMPUTERNAME
                     QB_OPPORTUNITY_COMPANY='C:\Invented\Sales.qbw'
                     QB_OPPORTUNITY_SINCE='2026-11-23'
+                    QB_OPPORTUNITY_FREIGHT_ITEMS='Fees:Sample freight;Sample delivery'
                     QB_OPPORTUNITY_TOKEN_FILE=$tokenFile
                 }
                 $saveSite = {
@@ -212,6 +213,7 @@ function Run-Scenario([string]$Name) {
                 Assert-Equal $site.QB_BRIDGE_ORIGIN $actions.State.Environment.QB_OPPORTUNITY_WORKBENCH 'watcher uses shared origin'
                 Assert-Equal 'invented-conversion-secret' $actions.State.Environment.QUOTE_MODULEV2_QB_CONVERSION_TOKEN 'designated seat receives conversion token'
                 Assert-Equal $site.QB_OPPORTUNITY_SINCE $actions.State.Environment.QB_OPPORTUNITY_SINCE 'installer sets the scan date'
+                Assert-Equal $site.QB_OPPORTUNITY_FREIGHT_ITEMS $actions.State.Environment.QB_OPPORTUNITY_FREIGHT_ITEMS 'installer sets custom freight mappings'
                 $site.QB_OPPORTUNITY_COMPUTER='*'
                 & $saveSite
                 Invoke-Fixture $fixture $actions | Out-Null

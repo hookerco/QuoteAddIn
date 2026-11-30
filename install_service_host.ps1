@@ -33,6 +33,9 @@ function Get-OpportunityInstallSettings {
         QB_OPPORTUNITY_SINCE = $null
         QUOTE_MODULEV2_QB_CONVERSION_TOKEN = $null
     }
+    if ($Settings.ContainsKey('QB_OPPORTUNITY_FREIGHT_ITEMS')) {
+        $values.QB_OPPORTUNITY_FREIGHT_ITEMS = $null
+    }
     $selection = ([string]$Settings.QB_OPPORTUNITY_COMPUTER).Trim()
     if (!$ComputerName -or ($selection -ne '*' -and $ComputerName -ine $selection)) {
         return $values
@@ -61,6 +64,9 @@ function Get-OpportunityInstallSettings {
     $values.QB_OPPORTUNITY_WORKBENCH = $Origin
     $values.QB_OPPORTUNITY_SINCE = $start
     $values.QUOTE_MODULEV2_QB_CONVERSION_TOKEN = $token
+    if ($values.ContainsKey('QB_OPPORTUNITY_FREIGHT_ITEMS')) {
+        $values.QB_OPPORTUNITY_FREIGHT_ITEMS = ([string]$Settings.QB_OPPORTUNITY_FREIGHT_ITEMS).Trim()
+    }
     return $values
 }
 
@@ -74,7 +80,7 @@ function Start-CurrentUserBridge {
         if ($null -ne $value) { & $SetProcessSetting $name $value }
     }
     # Clear stale inherited watcher settings on a reassigned workstation.
-    foreach ($name in @('QB_OPPORTUNITY_COMPANY','QB_OPPORTUNITY_WORKBENCH','QB_OPPORTUNITY_SINCE','QUOTE_MODULEV2_QB_CONVERSION_TOKEN')) {
+    foreach ($name in @('QB_OPPORTUNITY_COMPANY','QB_OPPORTUNITY_WORKBENCH','QB_OPPORTUNITY_SINCE','QB_OPPORTUNITY_FREIGHT_ITEMS','QUOTE_MODULEV2_QB_CONVERSION_TOKEN')) {
         & $SetProcessSetting $name (& $ReadUserSetting $name)
     }
     & $StartAction $HostPath
@@ -335,8 +341,8 @@ function Invoke-ServiceHostInstall {
                     foreach ($name in $watcher.Keys) { $previousWatcher[$name] = & $ReadEnvironmentVariableAction $name }
                     # Enable last so a partially configured seat cannot scan.
                     & $SetEnvironmentVariableAction 'QB_OPPORTUNITY_COMPANY' $null
-                    foreach ($name in @('QB_OPPORTUNITY_WORKBENCH','QB_OPPORTUNITY_SINCE','QUOTE_MODULEV2_QB_CONVERSION_TOKEN')) {
-                        & $SetEnvironmentVariableAction $name $watcher[$name]
+                    foreach ($name in $watcher.Keys) {
+                        if ($name -ne 'QB_OPPORTUNITY_COMPANY') { & $SetEnvironmentVariableAction $name $watcher[$name] }
                     }
                     if ($watcher.QB_OPPORTUNITY_COMPANY) {
                         & $SetEnvironmentVariableAction 'QB_OPPORTUNITY_COMPANY' $watcher.QB_OPPORTUNITY_COMPANY

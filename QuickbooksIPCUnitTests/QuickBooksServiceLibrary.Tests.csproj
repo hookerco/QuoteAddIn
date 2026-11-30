@@ -68,6 +68,8 @@
     </Reference>
     <Reference Include="System.Configuration" />
     <Reference Include="System.Core" />
+    <Reference Include="System.Xml" />
+    <Reference Include="System.Xml.Linq" />
     <Reference Include="System.Memory, Version=4.0.1.2, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51, processorArchitecture=MSIL">
       <HintPath>..\packages\System.Memory.4.5.5\lib\net461\System.Memory.dll</HintPath>
     </Reference>
@@ -106,6 +108,10 @@
     <Compile Include="QuoteUploadItemResolverTests.cs" />
     <Compile Include="QuickBooksServiceTests.cs" />
     <Compile Include="QuoteDiscountTests.cs" />
+    <Compile Include="OpportunityOrderValueTests.cs" />
+    <Compile Include="..\QuickBooksServiceHost\OpportunityOrderValue.cs">
+      <Link>OpportunityOrderValue.cs</Link>
+    </Compile>
     <!-- ItemLookupCandidateSelector/ItemLookupKey are internal, so their sources are compiled
          INTO this test assembly for direct testing. QuoteUploadItemResolver itself is NOT
          linked here: resolver tests bind to the public copy inside QuickBooksIPCService.dll,

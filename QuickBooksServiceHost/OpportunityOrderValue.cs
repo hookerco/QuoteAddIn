@@ -26,6 +26,47 @@ namespace QuickBooksServiceHost
             return amounts?.Sales.ToString("0.00", CultureInfo.InvariantCulture);
         }
 
+        internal static string NetAmount(XElement order, ISet<string> freightItems,
+                                         IDictionary<string, string> itemKinds, Func<string, string> processRequest)
+        {
+            var missingIds = order.Descendants("SalesOrderLineRet").Elements("ItemRef")
+                .Where(item => !IsFreight(item, freightItems))
+                .Select(item => (string)item.Element("ListID"))
+                .Where(id => !string.IsNullOrEmpty(id) && !itemKinds.ContainsKey(id))
+                .Distinct().ToArray();
+            if (missingIds.Length > 0)
+            {
+                var queries = missingIds.Select((id, index) => new XElement("ItemQueryRq",
+                    new XAttribute("requestID", index), new XElement("ListID", id),
+                    new XElement("IncludeRetElement", "ListID")));
+                string request = "<?xml version=\"1.0\"?><?qbxml version=\"13.0\"?>" +
+                    new XElement("QBXML", new XElement("QBXMLMsgsRq", new XAttribute("onError", "continueOnError"), queries));
+                var replies = XDocument.Parse(processRequest(request)).Descendants("ItemQueryRs")
+                    .ToLookup(reply => (string)reply.Attribute("requestID"));
+                for (int index = 0; index < missingIds.Length; index++)
+                {
+                    string id = missingIds[index];
+                    var reply = replies[index.ToString(CultureInfo.InvariantCulture)].SingleOrDefault();
+                    itemKinds[id] = (string)reply?.Attribute("statusCode") == "0"
+                        ? reply.Elements().SingleOrDefault(element => (string)element.Element("ListID") == id)?.Name.LocalName
+                        : null;
+                }
+            }
+
+            return NetAmount(order, freightItems, item =>
+            {
+                string id = (string)item.Element("ListID");
+                return id != null && itemKinds.TryGetValue(id, out string kind) ? kind : null;
+            });
+        }
+
+        private static bool IsFreight(XElement item, ISet<string> freightItems)
+        {
+            string name = ((string)item.Element("FullName") ?? "").Trim();
+            string leaf = name.Substring(name.LastIndexOf(':') + 1).Trim();
+            return freightItems.Contains(name) || freightItems.Contains(leaf);
+        }
+
         private static (decimal Gross, decimal Sales)? SumLines(
             XElement container, ISet<string> freightItems, Func<XElement, string> itemKind)
         {
@@ -52,9 +93,7 @@ namespace QuickBooksServiceHost
                         if (amountElement != null) return null;
                         continue;
                     }
-                    string name = ((string)item.Element("FullName") ?? "").Trim();
-                    string leaf = name.Substring(name.LastIndexOf(':') + 1).Trim();
-                    bool freight = freightItems.Contains(name) || freightItems.Contains(leaf);
+                    bool freight = IsFreight(item, freightItems);
                     string kind = freight ? "" : itemKind(item);
                     if (kind == null) return null;
                     if (kind == "ItemSubtotalRet")

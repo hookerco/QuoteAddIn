@@ -95,6 +95,7 @@
     <Compile Include="Program.cs" />
     <Compile Include="OpportunityWatcher.cs" />
     <Compile Include="OpportunityOrderValue.cs" />
+    <Compile Include="OpportunityDocumentQuery.cs" />
     <Compile Include="QbBridge.cs" />
     <Compile Include="ForegroundWindowOwner.cs" />
     <Compile Include="WorkstationDialogGate.cs" />

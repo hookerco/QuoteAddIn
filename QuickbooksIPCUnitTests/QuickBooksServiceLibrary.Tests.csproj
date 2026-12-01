@@ -112,6 +112,9 @@
     <Compile Include="..\QuickBooksServiceHost\OpportunityOrderValue.cs">
       <Link>OpportunityOrderValue.cs</Link>
     </Compile>
+    <Compile Include="..\QuickBooksServiceHost\OpportunityDocumentQuery.cs">
+      <Link>OpportunityDocumentQuery.cs</Link>
+    </Compile>
     <!-- ItemLookupCandidateSelector/ItemLookupKey are internal, so their sources are compiled
          INTO this test assembly for direct testing. QuoteUploadItemResolver itself is NOT
          linked here: resolver tests bind to the public copy inside QuickBooksIPCService.dll,

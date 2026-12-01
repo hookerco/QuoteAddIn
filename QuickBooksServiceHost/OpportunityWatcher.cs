@@ -96,8 +96,12 @@ namespace QuickBooksServiceHost
             DateTime cursor = since;
             var elapsed = new Stopwatch();
             var serializer = new JavaScriptSerializer();
+            var pollInterval = TimeSpan.FromSeconds(5);
+            var retryInterval = TimeSpan.FromSeconds(15);
+            TimeSpan delay;
             do
             {
+                delay = pollInterval;
                 try
                 {
                     using (var response = http.GetAsync(checkEndpoint, stop.Token).GetAwaiter().GetResult())
@@ -108,20 +112,7 @@ namespace QuickBooksServiceHost
                         object lookup;
                         if (state.TryGetValue("document_lookup", out lookup) && lookup is Dictionary<string, object>)
                         {
-                            try
-                            {
-                                var task = (Dictionary<string, object>)lookup;
-                                var matches = InCompanySession((rp, ticket) => FindDocuments(rp, ticket, task));
-                                using (var content = new StringContent(serializer.Serialize(new { ticket = task["ticket"], matches }),
-                                                                       Encoding.UTF8, "application/json"))
-                                using (var result = http.PostAsync(new Uri(endpoint, "/api/opportunities/document-results"),
-                                                                   content, stop.Token).GetAwaiter().GetResult())
-                                    result.EnsureSuccessStatusCode();
-                            }
-                            catch (Exception) when (!stop.IsCancellationRequested)
-                            {
-                                Status("document lookup pending");
-                            }
+                            CompleteDocumentLookup((Dictionary<string, object>)lookup, serializer);
                         }
                         long requested = Convert.ToInt64(state["requested"]);
                         bool pending = requested > Convert.ToInt64(state["completed"]);
@@ -138,13 +129,18 @@ namespace QuickBooksServiceHost
                     }
                     Status("connected");
                 }
-                catch (COMException) { Status("waiting for QuickBooks"); }
+                catch (COMException)
+                {
+                    Status("waiting for QuickBooks");
+                    delay = retryInterval;
+                }
                 catch (Exception) when (!stop.IsCancellationRequested)
                 {
                     Status("sync unavailable; retrying");
+                    delay = retryInterval;
                 }
                 catch (Exception) when (stop.IsCancellationRequested) { break; }
-            } while (!stop.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(15)));
+            } while (!stop.Token.WaitHandle.WaitOne(delay));
         }
 
         private T InCompanySession<T>(Func<object, string, T> read)
@@ -179,6 +175,28 @@ namespace QuickBooksServiceHost
             }
         }
 
+        private void CompleteDocumentLookup(Dictionary<string, object> task, JavaScriptSerializer serializer)
+        {
+            var result = new Dictionary<string, object> { ["ticket"] = task["ticket"] };
+            try
+            {
+                result["matches"] = InCompanySession((rp, ticket) => FindDocuments(rp, ticket, task));
+            }
+            catch (Exception) when (!stop.IsCancellationRequested)
+            {
+                Status("QuickBooks document lookup failed");
+                result["matches"] = Array.Empty<object>();
+                result["error"] = "quickbooks_lookup_failed";
+            }
+            using (var content = new StringContent(serializer.Serialize(result), Encoding.UTF8, "application/json"))
+            using (var response = http.PostAsync(new Uri(endpoint, "/api/opportunities/document-results"),
+                                                 content, stop.Token).GetAwaiter().GetResult())
+            {
+                if (!response.IsSuccessStatusCode)
+                    Status("Workbench rejected the document result (HTTP " + (int)response.StatusCode + ")");
+            }
+        }
+
         private object[] FindDocuments(dynamic rp, string ticket, Dictionary<string, object> task)
         {
             bool salesOrder = (string)task["kind"] == "order";
@@ -189,11 +207,9 @@ namespace QuickBooksServiceHost
                     .Select(n => new XElement("IncludeRetElement", n)));
             string request = "<?xml version=\"1.0\"?><?qbxml version=\"13.0\"?>" +
                 new XElement("QBXML", new XElement("QBXMLMsgsRq", new XAttribute("onError", "stopOnError"), query));
-            var response = XDocument.Parse((string)rp.ProcessRequest(ticket, request)).Descendants(type + "QueryRs").Single();
-            string code = (string)response.Attribute("statusCode");
-            if (code != "0" && code != "1") throw new InvalidDataException("Document lookup failed.");
+            var matches = OpportunityDocumentQuery.ReadMatches((string)rp.ProcessRequest(ticket, request), type);
             var itemKinds = new Dictionary<string, string>();
-            return response.Elements(type + "Ret").Select(doc =>
+            return matches.Select(doc =>
             {
                 var match = new Dictionary<string, string>
                 {
@@ -255,21 +271,8 @@ namespace QuickBooksServiceHost
 
         private string OrderNetAmount(dynamic rp, string ticket, XElement order, Dictionary<string, string> kinds)
         {
-            return OpportunityOrderValue.NetAmount(order, freightItems, item =>
-            {
-                string id = (string)item.Element("ListID");
-                if (string.IsNullOrEmpty(id)) return null;
-                if (kinds.TryGetValue(id, out string kind)) return kind;
-                var query = new XElement("ItemQueryRq", new XElement("ListID", id));
-                string request = "<?xml version=\"1.0\"?><?qbxml version=\"13.0\"?>" +
-                    new XElement("QBXML", new XElement("QBXMLMsgsRq", new XAttribute("onError", "stopOnError"), query));
-                var response = XDocument.Parse((string)rp.ProcessRequest(ticket, request)).Descendants("ItemQueryRs").Single();
-                kind = (string)response.Attribute("statusCode") == "0"
-                    ? response.Elements().SingleOrDefault(element => (string)element.Element("ListID") == id)?.Name.LocalName
-                    : null;
-                kinds[id] = kind;
-                return kind;
-            });
+            return OpportunityOrderValue.NetAmount(order, freightItems, kinds,
+                request => (string)rp.ProcessRequest(ticket, request));
         }
 
         private static string WorkbenchMarker(XElement order)

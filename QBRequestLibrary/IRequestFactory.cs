@@ -28,5 +28,6 @@ namespace QBRequestLibrary
         IAllItemNonInvQueryRequest CreateAllItemNonInvQueryRequest();
         ICommercialTermsQueryRequest CreateCommercialTermsQueryRequest();
         ICustomerCommercialTermsQueryRequest CreateCustomerCommercialTermsQueryRequest();
+        ICustomerCommercialTermsQueryRequest CreateCustomerCommercialTermsQueryRequest(string listId, string companyFingerprint);
     }
 }

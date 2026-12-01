@@ -65,49 +65,71 @@ namespace QuickBooksIPCService
 
     public sealed class CustomerCommercialTermsCache
     {
+        private sealed class CustomerEntry
+        {
+            public string ListId { get; }
+            public QBCustomerCommercialTerms Terms { get; set; }
+
+            public CustomerEntry(string listId) => ListId = listId;
+        }
+
         private readonly object _sync = new object();
-        private readonly Dictionary<string, QBCustomerCommercialTerms> _entries =
-            new Dictionary<string, QBCustomerCommercialTerms>(StringComparer.OrdinalIgnoreCase);
+        private Dictionary<string, CustomerEntry> _entries =
+            new Dictionary<string, CustomerEntry>(StringComparer.OrdinalIgnoreCase);
+        private string _companyFingerprint;
 
         public bool TryReplaceAll(
             int statusCode,
-            IEnumerable<QBCustomerCommercialTermsRecord> records)
+            IEnumerable<QBCustomerCommercialTermsRecord> records,
+            string companyFingerprint)
         {
             if (statusCode != 0 || records == null)
             {
                 return false;
             }
 
-            var next = new Dictionary<string, QBCustomerCommercialTerms>(
-                StringComparer.OrdinalIgnoreCase);
+            var next = new Dictionary<string, CustomerEntry>(StringComparer.OrdinalIgnoreCase);
+            var ambiguous = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (QBCustomerCommercialTermsRecord record in records)
             {
                 string key = Normalize(record?.AccountNumber);
-                if (key.Length == 0) continue;
-                next[key] = new QBCustomerCommercialTerms
+                if (key.Length == 0 || string.IsNullOrWhiteSpace(record.ListId) || ambiguous.Contains(key)) continue;
+                if (next.TryGetValue(key, out CustomerEntry existing) && existing.ListId != record.ListId)
                 {
-                    CreditTerms = record.CreditTerms,
-                    ShippingTerms = record.ShippingTerms
-                };
+                    ambiguous.Add(key);
+                    next.Remove(key);
+                    continue;
+                }
+                next[key] = new CustomerEntry(record.ListId);
             }
+            if (next.Count > 0 && string.IsNullOrWhiteSpace(companyFingerprint)) return false;
             lock (_sync)
             {
-                _entries.Clear();
-                foreach (KeyValuePair<string, QBCustomerCommercialTerms> entry in next)
-                {
-                    _entries[entry.Key] = entry.Value;
-                }
+                _entries = next;
+                _companyFingerprint = companyFingerprint;
             }
             return true;
         }
 
-        public QBCustomerCommercialTerms Read(string accountNumber)
+        public QBCustomerCommercialTerms Read(string accountNumber, Func<string, string, QBCustomerCommercialTerms> fetch)
         {
             string key = Normalize(accountNumber);
+            CustomerEntry entry;
+            string companyFingerprint;
             lock (_sync)
             {
-                QBCustomerCommercialTerms terms;
-                return _entries.TryGetValue(key, out terms) ? Copy(terms) : null;
+                if (!_entries.TryGetValue(key, out entry)) return null;
+                companyFingerprint = _companyFingerprint;
+            }
+
+            lock (entry)
+            {
+                if (entry.Terms == null) entry.Terms = fetch(entry.ListId, companyFingerprint);
+                lock (_sync)
+                {
+                    return _entries.TryGetValue(key, out CustomerEntry current) &&
+                        ReferenceEquals(entry, current) && entry.Terms != null ? Copy(entry.Terms) : null;
+                }
             }
         }
 
@@ -285,7 +307,8 @@ namespace QuickBooksIPCService
                 return CustomerCommercialTermsUnavailable();
             }
 
-            QBCustomerCommercialTerms cached = _customerCommercialTermsCache.Read(key);
+            QBCustomerCommercialTerms cached = _customerCommercialTermsCache.Read(key,
+                (listId, companyFingerprint) => LoadSelectedCustomerTerms(key, listId, companyFingerprint));
 
             if (cached == null)
             {
@@ -298,6 +321,29 @@ namespace QuickBooksIPCService
                 StatusMessage = "OK",
                 Data = cached
             };
+        }
+
+        private QBCustomerCommercialTerms LoadSelectedCustomerTerms(string accountNumber, string listId, string companyFingerprint)
+        {
+            try
+            {
+                var response = _requestFactory.CreateCustomerCommercialTermsQueryRequest(listId, companyFingerprint)?.SendRequest();
+                if (response?.StatusCode != 0 || response.Data?.Count != 1) return null;
+                QBCustomerCommercialTermsRecord customer = response.Data[0];
+                if (customer?.ListId != listId ||
+                    !string.Equals(customer.AccountNumber?.Trim(), accountNumber, StringComparison.OrdinalIgnoreCase)) return null;
+
+                return new QBCustomerCommercialTerms
+                {
+                    CreditTerms = customer.CreditTerms,
+                    ShippingTerms = customer.ShippingTerms
+                };
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError($"QuickBooks selected customer terms lookup failed; HRESULT=0x{ex.GetBaseException().HResult:X8}.");
+                return null;
+            }
         }
 
         private static QBStatusResponse<QBCustomerCommercialTerms>
@@ -343,12 +389,7 @@ namespace QuickBooksIPCService
             }
         }
 
-        private bool UpdateCustomerCommercialTermsCache()
-        {
-            return LoadCustomerCommercialTermsCache(null);
-        }
-
-        private bool LoadCustomerCommercialTermsCache(ICustomerCommercialTermsQueryRequest sharedRequest)
+        private bool LoadCustomerIndex(ICustomerCommercialTermsQueryRequest sharedRequest)
         {
             try
             {
@@ -358,17 +399,18 @@ namespace QuickBooksIPCService
                     request?.SendRequest();
                 bool updated = response != null && _customerCommercialTermsCache.TryReplaceAll(
                     response.StatusCode,
-                    response.Data);
+                    response.Data,
+                    request.CompanyFingerprint);
                 if (!updated)
                 {
                     _logger.LogError(
-                        $"QuickBooks customer commercial terms refresh returned status {response?.StatusCode}: {response?.StatusMessage}");
+                        $"QuickBooks customer index refresh returned status {response?.StatusCode}.");
                 }
                 return updated;
             }
             catch (Exception ex)
             {
-                _logger.LogError("QuickBooks customer commercial terms refresh failed.", ex);
+                _logger.LogError($"QuickBooks customer index refresh failed; HRESULT=0x{ex.GetBaseException().HResult:X8}.");
                 return false;
             }
         }
@@ -1053,7 +1095,7 @@ namespace QuickBooksIPCService
                         Console.WriteLine("==================================================");
                         Console.WriteLine("  QUICKBOOKS ITEM CACHE READY");
                         Console.WriteLine($"  Items loaded in {elapsedSeconds:0.###} seconds");
-                        Console.WriteLine("  Loading customer terms in the background...");
+                        Console.WriteLine("  Loading the customer index in the background...");
                         Console.WriteLine("==================================================");
                         Console.WriteLine();
                     }
@@ -1083,6 +1125,7 @@ namespace QuickBooksIPCService
             {
                 if (observedRefresh != _fullRefreshVersion) return _lastRefreshResult;
                 var refreshTimer = Stopwatch.StartNew();
+                var customerIndexTimer = new Stopwatch();
                 _logger.LogInfo($"QuickBooks cache refresh started ({source}).");
                 bool succeeded = false;
                 try
@@ -1093,8 +1136,10 @@ namespace QuickBooksIPCService
                             background: source != "request", initial: initial,
                             source: source, sharedRequest: session?.Items);
                         bool termsUpdated = LoadCommercialTermsCache(session?.Terms);
-                        bool customerTermsUpdated = LoadCustomerCommercialTermsCache(session?.Customers);
-                        succeeded = itemsUpdated && termsUpdated && customerTermsUpdated;
+                        customerIndexTimer.Start();
+                        bool customerIndexUpdated = LoadCustomerIndex(session?.Customers);
+                        customerIndexTimer.Stop();
+                        succeeded = itemsUpdated && termsUpdated && customerIndexUpdated;
                     }
                 }
                 catch (Exception ex)
@@ -1116,8 +1161,10 @@ namespace QuickBooksIPCService
                         _quickBooksDataReady = true;
                         Console.WriteLine();
                         Console.WriteLine("==================================================");
-                        Console.WriteLine("  ALL QUICKBOOKS DATA READY");
-                        Console.WriteLine($"  Full refresh completed in {elapsedSeconds:0.###} seconds");
+                        Console.WriteLine("  QUICKBOOKS STARTUP CACHES READY");
+                        Console.WriteLine($"  Startup refresh completed in {elapsedSeconds:0.###} seconds");
+                        Console.WriteLine($"  Customer index loaded in {customerIndexTimer.Elapsed.TotalSeconds:0.###} seconds");
+                        Console.WriteLine("  Customer terms load when you select a customer.");
                         Console.WriteLine("==================================================");
                         Console.WriteLine();
                     }

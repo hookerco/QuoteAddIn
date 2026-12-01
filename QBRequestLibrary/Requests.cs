@@ -611,9 +611,23 @@ namespace QBRequestLibrary
         : Request<object, QBStatusResponse<List<QBCustomerCommercialTermsRecord>>>,
           ICustomerCommercialTermsQueryRequest
     {
+        private readonly string _listId;
+
         protected override bool LogReadTimings => true;
-        public CustomerCommercialTermsQueryRequest()
+        protected override string FailureLogMessage(Exception error) =>
+            $"QuickBooks customer query failed; HRESULT=0x{error.GetBaseException().HResult:X8}.";
+
+        public string CompanyFingerprint => string.IsNullOrWhiteSpace(_connection.CurrentCompanyFileName)
+            ? null : Connection.FingerprintCompanyFileName(_connection.CurrentCompanyFileName);
+
+        public CustomerCommercialTermsQueryRequest() : this(null, null) { }
+
+        public CustomerCommercialTermsQueryRequest(string listId, string companyFingerprint)
         {
+            if (listId != null && (string.IsNullOrWhiteSpace(listId) || string.IsNullOrWhiteSpace(companyFingerprint)))
+                throw new ArgumentException("A selected customer lookup requires a ListID and company fingerprint.");
+            _listId = listId;
+            RequireCompanyFingerprint(companyFingerprint);
             Set(null);
         }
 
@@ -628,7 +642,11 @@ namespace QBRequestLibrary
         protected override void BuildHelper()
         {
             ICustomerQuery customers = _msgSetRequest.AppendCustomerQueryRq();
+            customers.IncludeRetElementList.Add("ListID");
             customers.IncludeRetElementList.Add("AccountNumber");
+            if (_listId == null) return;
+
+            customers.ORCustomerListQuery.ListIDList.Add(_listId);
             customers.IncludeRetElementList.Add("TermsRef");
             customers.IncludeRetElementList.Add("DataExtRet");
             customers.OwnerIDList.Add("0");

@@ -207,6 +207,8 @@ namespace QuickBooksIPCContracts
     [DataContract]
     public class QBCustomerCommercialTermsRecord
     {
+        public string ListId { get; set; }
+
         [DataMember]
         public string AccountNumber { get; set; }
 

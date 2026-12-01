@@ -30,6 +30,9 @@ namespace QBRequestLibrary
         : IRequest<object, QBStatusResponse<QBCommercialTermsCatalog>> { }
 
     public interface ICustomerCommercialTermsQueryRequest
-        : IRequest<object, QBStatusResponse<List<QBCustomerCommercialTermsRecord>>> { }
+        : IRequest<object, QBStatusResponse<List<QBCustomerCommercialTermsRecord>>>
+    {
+        string CompanyFingerprint { get; }
+    }
 }
 

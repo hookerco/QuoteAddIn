@@ -118,6 +118,7 @@ namespace QBRequestLibrary
                         string.Equals((string)field.Element("DataExtName"), "Ship Account #", StringComparison.OrdinalIgnoreCase));
                     result.Data.Add(new QBCustomerCommercialTermsRecord
                     {
+                        ListId = (string)customer.Element("ListID"),
                         AccountNumber = account.Trim(),
                         CreditTerms = (string)customer.Element("TermsRef")?.Element("FullName"),
                         ShippingTerms = (string)shipAccount?.Element("DataExtValue")

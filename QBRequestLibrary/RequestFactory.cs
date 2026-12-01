@@ -93,6 +93,11 @@ namespace QBRequestLibrary
         {
             return new CustomerCommercialTermsQueryRequest();
         }
+
+        public ICustomerCommercialTermsQueryRequest CreateCustomerCommercialTermsQueryRequest(string listId, string companyFingerprint)
+        {
+            return new CustomerCommercialTermsQueryRequest(listId, companyFingerprint);
+        }
     }
 }
 

@@ -1489,32 +1489,60 @@ namespace QuickBooksServiceLibrary.Tests
         }
 
         [Test]
-        public void GetCustomerCommercialTerms_ReadsBackgroundCacheEvenWhenRefreshIsRequested()
+        public void GetCustomerCommercialTerms_LoadsOnlySelectedCustomerAndCachesVerifiedTerms()
         {
-            var query = new Mock<ICustomerCommercialTermsQueryRequest>();
-            query.Setup(value => value.SendRequest())
+            const string company = "test-company-fingerprint";
+            const string listId = "test-list-id";
+            var index = new Mock<ICustomerCommercialTermsQueryRequest>();
+            index.SetupGet(value => value.CompanyFingerprint).Returns(company);
+            index.Setup(value => value.SendRequest())
                 .Returns(new QBStatusResponse<List<QBCustomerCommercialTermsRecord>>
                 {
                     StatusCode = 0,
                     Data = new List<QBCustomerCommercialTermsRecord>
                     {
-                        new QBCustomerCommercialTermsRecord
-                        {
-                            AccountNumber = "EX-1042",
-                            CreditTerms = "Net 30",
-                            ShippingTerms = "UPS 12345"
-                        }
+                        new QBCustomerCommercialTermsRecord { ListId = listId, AccountNumber = "EX-1042" },
+                        new QBCustomerCommercialTermsRecord { ListId = "duplicate-1", AccountNumber = "EX-DUP" },
+                        new QBCustomerCommercialTermsRecord { ListId = "duplicate-2", AccountNumber = "ex-dup" }
                     }
                 });
             _mockRequestFactory
                 .Setup(value => value.CreateCustomerCommercialTermsQueryRequest())
-                .Returns(query.Object);
+                .Returns(index.Object);
+            var selected = new Mock<ICustomerCommercialTermsQueryRequest>();
+            var selectedRecord = new QBCustomerCommercialTermsRecord
+            {
+                ListId = listId, AccountNumber = "EX-1042", CreditTerms = "Net 30", ShippingTerms = "UPS 12345"
+            };
+            selected.SetupSequence(value => value.SendRequest())
+                .Returns(new QBStatusResponse<List<QBCustomerCommercialTermsRecord>>
+                {
+                    Data = new List<QBCustomerCommercialTermsRecord>
+                    {
+                        new QBCustomerCommercialTermsRecord { ListId = listId, AccountNumber = "EX-WRONG" }
+                    }
+                })
+                .Returns(new QBStatusResponse<List<QBCustomerCommercialTermsRecord>>
+                {
+                    Data = new List<QBCustomerCommercialTermsRecord> { selectedRecord }
+                })
+                .Returns(new QBStatusResponse<List<QBCustomerCommercialTermsRecord>>
+                {
+                    Data = new List<QBCustomerCommercialTermsRecord> { selectedRecord }
+                });
+            _mockRequestFactory.Setup(factory => factory.CreateCustomerCommercialTermsQueryRequest(listId, company))
+                .Returns(selected.Object);
 
             var update = typeof(QuickBooksService).GetMethod(
-                "UpdateCustomerCommercialTermsCache",
+                "LoadCustomerIndex",
                 System.Reflection.BindingFlags.Instance |
                 System.Reflection.BindingFlags.NonPublic);
-            Assert.IsTrue((bool)update.Invoke(_service, null));
+            Assert.IsTrue((bool)update.Invoke(_service, new object[] { null }));
+            _mockRequestFactory.Verify(factory => factory.CreateCustomerCommercialTermsQueryRequest(
+                It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+            Assert.IsNull(_service.GetCustomerCommercialTerms("EX-DUP", false).Data);
+            Assert.IsNull(_service.GetCustomerCommercialTerms("EX-MISSING", false).Data);
+            Assert.IsNull(_service.GetCustomerCommercialTerms("EX-1042", false).Data);
 
             QBStatusResponse<QBCustomerCommercialTerms> first =
                 _service.GetCustomerCommercialTerms(" EX-1042 ", false);
@@ -1529,7 +1557,13 @@ namespace QuickBooksServiceLibrary.Tests
             Assert.AreEqual("UPS 12345", cached.Data.ShippingTerms);
             Assert.AreEqual("Net 30", refreshed.Data.CreditTerms);
             Assert.AreEqual("UPS 12345", refreshed.Data.ShippingTerms);
-            query.Verify(value => value.SendRequest(), Times.Once);
+            selected.Verify(value => value.SendRequest(), Times.Exactly(2));
+            Assert.IsTrue((bool)update.Invoke(_service, new object[] { null }));
+            selectedRecord.CreditTerms = "Net 45";
+            Assert.AreEqual("Net 45", _service.GetCustomerCommercialTerms("EX-1042", false).Data.CreditTerms);
+            selected.Verify(value => value.SendRequest(), Times.Exactly(3));
+            _mockRequestFactory.Verify(factory => factory.CreateCustomerCommercialTermsQueryRequest(
+                It.IsAny<string>(), It.IsAny<string>()), Times.Exactly(3));
         }
     }
 }

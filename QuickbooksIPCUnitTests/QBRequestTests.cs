@@ -360,12 +360,13 @@ namespace QuickBooksServiceLibrary.Tests
             CollectionAssert.AreEqual(new[] { "UPS Ground" }, result.Data.ShippingMethods);
         }
         [Test]
-        public void CustomerCommercialTermsQueryRequest_ReturnsAllAccountTermsForCache()
+        public void CustomerCommercialTermsQueryRequest_ReadsListIdAccountAndTerms()
         {
             var result = ParseCache<QBStatusResponse<List<QBCustomerCommercialTermsRecord>>>("CustomerCommercialTermsQueryRequest",
-                "<CustomerQueryRs statusCode='0'><CustomerRet><AccountNumber> EX-1042 </AccountNumber><TermsRef><FullName>Net 30</FullName></TermsRef><DataExtRet><DataExtName>Ship Account #</DataExtName><DataExtValue>UPS 12345</DataExtValue></DataExtRet></CustomerRet><CustomerRet><AccountNumber> </AccountNumber></CustomerRet></CustomerQueryRs>");
+                "<CustomerQueryRs statusCode='0'><CustomerRet><ListID>TEST-LIST-ID</ListID><AccountNumber> EX-1042 </AccountNumber><TermsRef><FullName>Net 30</FullName></TermsRef><DataExtRet><DataExtName>Ship Account #</DataExtName><DataExtValue>UPS 12345</DataExtValue></DataExtRet></CustomerRet><CustomerRet><AccountNumber> </AccountNumber></CustomerRet></CustomerQueryRs>");
             Assert.AreEqual(0, result.StatusCode);
             Assert.AreEqual(1, result.Data.Count);
+            Assert.AreEqual("TEST-LIST-ID", result.Data[0].ListId);
             Assert.AreEqual("EX-1042", result.Data[0].AccountNumber);
             Assert.AreEqual("Net 30", result.Data[0].CreditTerms);
             Assert.AreEqual("UPS 12345", result.Data[0].ShippingTerms);
@@ -517,10 +518,11 @@ namespace QuickBooksServiceLibrary.Tests
                 return 7;
             }
         }
-        [Test]
-        public void CustomerCommercialTermsQueryRequest_RequestsPublicCustomerCustomFields()
+        [TestCase(null)]
+        [TestCase("test-list-id")]
+        public void CustomerCommercialTermsQueryRequest_OnlyRequestsCustomFieldsForOneCustomer(string listId)
         {
-            var request = new TestableCustomerCommercialTermsQueryRequest();
+            var request = new TestableCustomerCommercialTermsQueryRequest(listId);
             var msgSetRequest = new Mock<IMsgSetRequest>();
             var customerQuery = new Mock<ICustomerQuery> { DefaultValue = DefaultValue.Mock };
             msgSetRequest.Setup(value => value.AppendCustomerQueryRq())
@@ -528,10 +530,16 @@ namespace QuickBooksServiceLibrary.Tests
 
             request.BuildInto(msgSetRequest.Object);
 
-            Mock.Get(customerQuery.Object.IncludeRetElementList)
-                .Verify(value => value.Add("DataExtRet"), Times.Once);
+            var expectedDetails = listId == null ? Times.Never() : Times.Once();
+            var fields = Mock.Get(customerQuery.Object.IncludeRetElementList);
+            fields.Verify(value => value.Add("ListID"), Times.Once);
+            fields.Verify(value => value.Add("AccountNumber"), Times.Once);
+            fields.Verify(value => value.Add("TermsRef"), expectedDetails);
+            fields.Verify(value => value.Add("DataExtRet"), expectedDetails);
             Mock.Get(customerQuery.Object.OwnerIDList)
-                .Verify(value => value.Add("0"), Times.Once);
+                .Verify(value => value.Add("0"), expectedDetails);
+            Mock.Get(customerQuery.Object.ORCustomerListQuery.ListIDList)
+                .Verify(value => value.Add(It.IsAny<string>()), expectedDetails);
         }
 
         private static QBOrder CreateOrder(string quoteNumber)
@@ -913,7 +921,8 @@ namespace QuickBooksServiceLibrary.Tests
         private sealed class TestableCustomerCommercialTermsQueryRequest
             : CustomerCommercialTermsQueryRequest
         {
-            public TestableCustomerCommercialTermsQueryRequest()
+            public TestableCustomerCommercialTermsQueryRequest(string listId)
+                : base(listId, listId == null ? null : "test-company-fingerprint")
             {
                 GC.SuppressFinalize(this);
                 GC.SuppressFinalize(_connection);

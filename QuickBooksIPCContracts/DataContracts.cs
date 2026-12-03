@@ -49,6 +49,9 @@ namespace QuickBooksIPCContracts
     public sealed class QBTransactionIdentity
     {
         [DataMember]
+        public string TransactionKey { get; set; }
+
+        [DataMember]
         public string TransactionId { get; set; }
 
         [DataMember]
@@ -58,6 +61,9 @@ namespace QuickBooksIPCContracts
     [DataContract]
     public sealed class QBEstimateReference
     {
+        [DataMember]
+        public string TransactionKey { get; set; }
+
         [DataMember]
         public string Reference { get; set; }
 
@@ -162,6 +168,9 @@ namespace QuickBooksIPCContracts
     [DataContract]
     public class QBQuoteUploadResult
     {
+        [DataMember]
+        public string TransactionKey { get; set; }
+
         [DataMember]
         public QBQuoteTransactionType TransactionType { get; set; }
 

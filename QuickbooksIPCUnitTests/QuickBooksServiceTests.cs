@@ -464,6 +464,7 @@ namespace QuickBooksServiceLibrary.Tests
                 Data = new QBTransactionIdentity
                 {
                     TransactionId = "TXN-SO-1",
+                    TransactionKey = "key:TXN-SO-1",
                     AssignedReference = "SO-9001"
                 }
             };
@@ -492,6 +493,7 @@ namespace QuickBooksServiceLibrary.Tests
             Assert.AreEqual("CustomerName", result.Data.CustomerName);
             Assert.AreEqual("120100", result.Data.QuoteNumber);
             Assert.AreEqual("TXN-SO-1", result.Data.TransactionId);
+            Assert.AreEqual("key:TXN-SO-1", result.Data.TransactionKey);
             Assert.AreEqual("SO-9001", result.Data.AssignedReference);
             Assert.AreEqual("1-1000", result.Data.Lines[0].Number);
             Assert.IsFalse(result.Data.Lines[0].CreatedItem);
@@ -756,6 +758,7 @@ namespace QuickBooksServiceLibrary.Tests
 
             Assert.AreEqual(0, result.StatusCode);
             Assert.AreEqual("TXN-EST-1", result.Data.TransactionId);
+            Assert.AreEqual("key:TXN-EST-1", result.Data.TransactionKey);
             Assert.AreEqual(request.QuoteNumber, result.Data.AssignedReference);
             CollectionAssert.AreEqual(
                 new[] { "company", "estimate-query", "customer", "items", "estimate-add" },
@@ -1317,6 +1320,7 @@ namespace QuickBooksServiceLibrary.Tests
                     Data = new QBTransactionIdentity
                     {
                         TransactionId = transactionId,
+                        TransactionKey = "key:" + transactionId,
                         AssignedReference = assignedReference
                     }
                 });
@@ -1342,6 +1346,7 @@ namespace QuickBooksServiceLibrary.Tests
                     Data = new QBTransactionIdentity
                     {
                         TransactionId = transactionId,
+                        TransactionKey = "key:" + transactionId,
                         AssignedReference = assignedReference
                     }
                 });

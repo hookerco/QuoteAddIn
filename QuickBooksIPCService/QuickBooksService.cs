@@ -507,6 +507,12 @@ namespace QuickBooksIPCService
             return _requestFactory.CreateEstimateReferenceQueryRequest(reference).SendRequest();
         }
 
+        // A separate WCF operation prevents an old service from writing an untrackable order.
+        public QBStatusResponse<QBQuoteUploadResult> SubmitLinkedQuote(QBQuoteUploadRequest request)
+        {
+            return SubmitQuote(request);
+        }
+
         public QBStatusResponse<QBQuoteUploadResult> SubmitDiscountedQuote(QBQuoteUploadRequest request)
         {
             if (request == null || request.DiscountAmount <= 0)
@@ -633,6 +639,7 @@ namespace QuickBooksIPCService
             if (transactionResponse.StatusCode == 0 && transactionResponse.Data != null)
             {
                 result.TransactionId = transactionResponse.Data.TransactionId;
+                result.TransactionKey = transactionResponse.Data.TransactionKey;
                 result.AssignedReference = transactionResponse.Data.AssignedReference;
             }
 
@@ -729,6 +736,7 @@ namespace QuickBooksIPCService
                         TransactionType = request.TransactionType,
                         QuoteNumber = request.QuoteNumber,
                         TransactionId = references.Data[0].TransactionId,
+                        TransactionKey = references.Data[0].TransactionKey,
                         AssignedReference = request.QuoteNumber,
                         Lines = new List<QBQuoteUploadResolvedLine>()
                     }

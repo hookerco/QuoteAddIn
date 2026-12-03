@@ -601,11 +601,13 @@ namespace QuickbooksIPCUnitTests
                         TransactionType = QBQuoteTransactionType.SalesOrder,
                         QuoteNumber = "120050",
                         TransactionId = "TXN-SO-1",
+                        TransactionKey = new string('a', 64),
                         AssignedReference = "SO-9001",
                         Lines = new List<QBQuoteUploadResolvedLine>()
                     }
-                });
+                }, includeTransactionKey: true);
 
+            StringAssert.Contains("\"TransactionKey\":\"" + new string('a', 64) + "\"", json);
             StringAssert.Contains("\"TransactionId\":\"TXN-SO-1\"", json);
             StringAssert.Contains("\"AssignedReference\":\"SO-9001\"", json);
         }

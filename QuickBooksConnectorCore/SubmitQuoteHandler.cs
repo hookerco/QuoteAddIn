@@ -38,6 +38,15 @@ namespace QuickBooksConnectorCore
         /// <paramref name="submit"/> seam lets callers (and tests) substitute the transport
         /// without re-implementing the parse/serialize contract.
         /// </summary>
+        public static string HandleLinked(string json, Action<string> log = null)
+        {
+            return Handle(json, request =>
+            {
+                using (var connection = new QuickBooksServiceConnection())
+                    return connection.Client.SubmitLinkedQuote(request);
+            }, log, includeTransactionKey: true);
+        }
+
         public static string HandleWithLogging(string json, Action<string> log)
         {
             return Handle(json, SubmitOverPipe, log);
@@ -45,7 +54,7 @@ namespace QuickBooksConnectorCore
 
         public static string Handle(string json,
             Func<QBQuoteUploadRequest, QBStatusResponse<QBQuoteUploadResult>> submit,
-            Action<string> log = null)
+            Action<string> log = null, bool includeTransactionKey = false)
         {
             if (submit == null) throw new ArgumentNullException(nameof(submit));
             string attempt = Guid.NewGuid().ToString("N");
@@ -58,7 +67,7 @@ namespace QuickBooksConnectorCore
                 stage = "submit";
                 QBStatusResponse<QBQuoteUploadResult> response = submit(request);
                 stage = "serialize";
-                string result = JsonSerializer.Serialize(ToJsonResponse(response));
+                string result = JsonSerializer.Serialize(ToJsonResponse(response, includeTransactionKey));
                 string outcome = response == null ? "missing_response"
                     : response.StatusCode == 0 ? "success" : "rejected";
                 string code = response == null ? "missing"
@@ -333,7 +342,7 @@ namespace QuickBooksConnectorCore
                 DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AssumeLocal);
         }
 
-        private static object ToJsonResponse(QBStatusResponse<QBQuoteUploadResult> response)
+        private static object ToJsonResponse(QBStatusResponse<QBQuoteUploadResult> response, bool includeTransactionKey)
         {
             if (response == null)
             {
@@ -349,11 +358,11 @@ namespace QuickBooksConnectorCore
             {
                 { "StatusCode", response.StatusCode },
                 { "StatusMessage", response.StatusMessage },
-                { "Data", ToJsonResult(response.Data) }
+                { "Data", ToJsonResult(response.Data, includeTransactionKey) }
             };
         }
 
-        private static object ToJsonResult(QBQuoteUploadResult result)
+        private static object ToJsonResult(QBQuoteUploadResult result, bool includeTransactionKey)
         {
             if (result == null)
             {
@@ -373,7 +382,7 @@ namespace QuickBooksConnectorCore
                 });
             }
 
-            return new Dictionary<string, object>
+            var data = new Dictionary<string, object>
             {
                 { "TransactionType", result.TransactionType.ToString() },
                 { "CustomerName", result.CustomerName },
@@ -382,6 +391,8 @@ namespace QuickBooksConnectorCore
                 { "AssignedReference", result.AssignedReference },
                 { "Lines", lines }
             };
+            if (includeTransactionKey) data["TransactionKey"] = result.TransactionKey;
+            return data;
         }
 
         private static string NormalizeKey(string value)

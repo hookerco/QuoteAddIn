@@ -30,6 +30,7 @@ namespace QuickBooksConnectorCore
         private readonly string _origin;
         private readonly string _token;
         private readonly Func<string, string> _submitHandler;
+        private readonly Func<string, string> _submitLinkedHandler;
         private readonly Func<string> _commercialTermsHandler;
         private readonly Func<string, string> _customerCommercialTermsHandler;
         private readonly Func<string> _quoteNumberReconciliationHandler;
@@ -92,11 +93,13 @@ namespace QuickBooksConnectorCore
             Func<string> commercialTermsHandler,
             Func<string, string> customerCommercialTermsHandler,
             Func<string> quoteNumberReconciliationHandler,
-            Func<string> quickBooksCompanyIdentityHandler)
+            Func<string> quickBooksCompanyIdentityHandler,
+            Func<string, string> submitLinkedHandler = null)
         {
             _origin = origin ?? string.Empty;
             _token = token ?? string.Empty;
             _submitHandler = submitHandler ?? throw new ArgumentNullException(nameof(submitHandler));
+            _submitLinkedHandler = submitLinkedHandler ?? (json => SubmitQuoteHandler.HandleLinked(json));
             _commercialTermsHandler = commercialTermsHandler ??
                 throw new ArgumentNullException(nameof(commercialTermsHandler));
             _customerCommercialTermsHandler = customerCommercialTermsHandler ??
@@ -215,14 +218,15 @@ namespace QuickBooksConnectorCore
                 }
             }
 
-            if ((path == "/submit-quote" || path == "/submit-discounted-quote") && string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase))
+            if ((path == "/submit-quote" || path == "/submit-discounted-quote" || path == "/submit-linked-quote")
+                && string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase))
             {
                 try
                 {
                     if (path == "/submit-discounted-quote" &&
                         SubmitQuoteHandler.ParseQuoteUploadRequest(body).DiscountAmount <= 0)
                         throw new QuoteRequestParseException("A discounted quote requires a positive DiscountAmount.");
-                    string connResponseJson = _submitHandler(body);
+                    string connResponseJson = path == "/submit-linked-quote" ? _submitLinkedHandler(body) : _submitHandler(body);
                     return Json(200, headers, "{\"response\":" + connResponseJson + "}");
                 }
                 catch (QuoteRequestParseException ex)

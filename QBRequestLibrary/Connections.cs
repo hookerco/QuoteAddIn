@@ -29,6 +29,12 @@ namespace QBRequestLibrary
 
         public string CurrentCompanyFileName { get; private set; } = string.Empty;
 
+        public string TransactionKey(string id)
+        {
+            if (string.IsNullOrWhiteSpace(CurrentCompanyFileName) || string.IsNullOrWhiteSpace(id)) return null;
+            return QuickBooksTransactionKey.FromCanonicalPath(QuickBooksTransactionKey.CompanyPath(CurrentCompanyFileName), id);
+        }
+
         public static string FingerprintCompanyFileName(string companyFileName)
         {
             if (string.IsNullOrWhiteSpace(companyFileName))

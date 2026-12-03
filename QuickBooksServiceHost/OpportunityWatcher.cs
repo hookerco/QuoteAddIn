@@ -7,9 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Xml.Linq;
 using QBRequestLibrary;
@@ -28,7 +26,6 @@ namespace QuickBooksServiceHost
         private readonly ISet<string> freightItems = OpportunityOrderValue.ExcludedItems(
             Environment.GetEnvironmentVariable("QB_OPPORTUNITY_FREIGHT_ITEMS"));
         private string lastStatus;
-        private static readonly Regex Marker = new Regex(@"(?<![A-Za-z0-9])WB-[a-f0-9]{32}(?![A-Za-z0-9])");
 
         public static OpportunityWatcher Start()
         {
@@ -48,26 +45,7 @@ namespace QuickBooksServiceHost
                 Console.Error.WriteLine("Opportunity sync disabled. Verify the company, Workbench URL, start date and token.");
                 return null;
             }
-            return new OpportunityWatcher(CompanyPath(file), uri, token, date);
-        }
-
-        [DllImport("mpr.dll", CharSet = CharSet.Unicode)]
-        private static extern int WNetGetConnection(string drive, StringBuilder remote, ref int length);
-
-        private static string CompanyPath(string path)
-        {
-            string full = Path.GetFullPath(path);
-            if (full.StartsWith(@"\\", StringComparison.Ordinal)) return full;
-            string root = Path.GetPathRoot(full);
-            int length = 512;
-            var remote = new StringBuilder(length);
-            int result = WNetGetConnection(root.Substring(0, 2), remote, ref length);
-            if (result == 234)
-            {
-                remote = new StringBuilder(length);
-                result = WNetGetConnection(root.Substring(0, 2), remote, ref length);
-            }
-            return result == 0 ? Path.Combine(remote.ToString(), full.Substring(root.Length)) : full;
+            return new OpportunityWatcher(QuickBooksTransactionKey.CompanyPath(file), uri, token, date);
         }
 
         private OpportunityWatcher(string file, Uri uri, string token, DateTime date)
@@ -94,6 +72,7 @@ namespace QuickBooksServiceHost
         private void Run()
         {
             DateTime cursor = since;
+            long lastScannedRequest = -1;
             var elapsed = new Stopwatch();
             var serializer = new JavaScriptSerializer();
             var pollInterval = TimeSpan.FromSeconds(5);
@@ -116,14 +95,17 @@ namespace QuickBooksServiceHost
                         }
                         long requested = Convert.ToInt64(state["requested"]);
                         bool pending = requested > Convert.ToInt64(state["completed"]);
-                        if (elapsed.IsRunning && elapsed.Elapsed < TimeSpan.FromMinutes(5) && !pending)
+                        // Another seat may have acknowledged this request with an older, marker-only host.
+                        if (elapsed.IsRunning && elapsed.Elapsed < TimeSpan.FromMinutes(5) && !pending && requested == lastScannedRequest)
                             continue;
-                        DateTime latest = InCompanySession((rp, ticket) => Scan(rp, ticket, cursor));
+                        bool supportsLinks = state.TryGetValue("supports_send_links", out var supported) && Equals(supported, true);
+                        DateTime latest = InCompanySession((rp, ticket) => Scan(rp, ticket, cursor, supportsLinks));
                         using (var content = new StringContent(serializer.Serialize(new { completed = requested }),
                                                                Encoding.UTF8, "application/json"))
                         using (var receipt = http.PostAsync(checkEndpoint, content, stop.Token).GetAwaiter().GetResult())
                             receipt.EnsureSuccessStatusCode();
                         elapsed.Restart();
+                        lastScannedRequest = requested;
                         Console.WriteLine("Opportunity sync: completed " + (pending ? "requested" : "scheduled") + " check.");
                         cursor = latest > since ? latest.AddDays(-1) : since;
                     }
@@ -159,7 +141,7 @@ namespace QuickBooksServiceHost
                 rp.OpenConnection2("", "Quote Workbench Opportunity Sync", 1);
                 opened = true;
                 ticket = rp.BeginSession("", 2);
-                if (!string.Equals(CompanyPath((string)rp.GetCurrentCompanyFileName(ticket)), company,
+                if (!string.Equals(QuickBooksTransactionKey.CompanyPath((string)rp.GetCurrentCompanyFileName(ticket)), company,
                                    StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Configured company is not open.");
                 return read((object)rp, ticket);
@@ -221,14 +203,14 @@ namespace QuickBooksServiceHost
                 if (salesOrder)
                 {
                     match["net_amount"] = OrderNetAmount((object)rp, ticket, doc, itemKinds);
-                    string marker = WorkbenchMarker(doc);
+                    string marker = OpportunityDocumentQuery.OrderMarker(doc);
                     if (marker != null) match["marker"] = marker;
                 }
                 return (object)match;
             }).ToArray();
         }
 
-        private DateTime Scan(dynamic rp, string ticket, DateTime from)
+        private DateTime Scan(dynamic rp, string ticket, DateTime from, bool supportsLinks)
         {
             string iterator = null;
             DateTime latest = from;
@@ -242,18 +224,26 @@ namespace QuickBooksServiceHost
                     new XElement("MaxReturned", 100),
                     iterator == null ? new XElement("ModifiedDateRangeFilter",
                         new XElement("FromModifiedDate", from.ToString("yyyy-MM-dd'T'00:00:00", CultureInfo.InvariantCulture))) : null,
-                    new XElement("IncludeLineItems", "true"));
+                    new XElement("IncludeLineItems", "true"), new XElement("IncludeLinkedTxns", "true"));
                 string request = "<?xml version=\"1.0\"?><?qbxml version=\"13.0\"?>" +
                     new XElement("QBXML", new XElement("QBXMLMsgsRq", new XAttribute("onError", "stopOnError"), query));
                 var response = XDocument.Parse((string)rp.ProcessRequest(ticket, request))
                     .Descendants("SalesOrderQueryRs").Single();
                 string code = (string)response.Attribute("statusCode");
                 if (code != "0" && code != "1") throw new InvalidDataException("Order query failed.");
-                foreach (var order in response.Elements("SalesOrderRet"))
+                var orders = response.Elements("SalesOrderRet").ToArray();
+                var memoEstimates = supportsLinks
+                    ? OpportunityDocumentQuery.MemoEstimateIds(orders, xml => (string)rp.ProcessRequest(ticket, xml))
+                    : new Dictionary<XElement, string>();
+                var keys = orders.SelectMany(order => OpportunityDocumentQuery.ReceiptKeys(order, TransactionKey))
+                    .Concat(memoEstimates.Values.Select(TransactionKey)).Distinct().ToArray();
+                var receipts = supportsLinks ? LookupReceipts(keys) : new Dictionary<string, string>();
+                foreach (var order in orders)
                 {
                     var modified = DateTimeOffset.Parse((string)order.Element("TimeModified"), CultureInfo.InvariantCulture).Date;
                     if (modified > latest) latest = modified;
-                    Notify((object)rp, ticket, order, itemKinds);
+                    memoEstimates.TryGetValue(order, out var memoEstimateId);
+                    Notify((object)rp, ticket, order, itemKinds, receipts, memoEstimateId);
                 }
                 if (((int?)response.Attribute("iteratorRemainingCount") ?? 0) == 0) break;
                 iterator = (string)response.Attribute("iteratorID");
@@ -262,11 +252,20 @@ namespace QuickBooksServiceHost
             return latest;
         }
 
-        private string TransactionKey(string txn)
+        private string TransactionKey(string txn) => QuickBooksTransactionKey.FromCanonicalPath(company, txn);
+
+        private Dictionary<string, string> LookupReceipts(string[] keys)
         {
-            using (var hash = SHA256.Create())
-                return BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(
-                    company.ToUpperInvariant() + "|" + txn))).Replace("-", "").ToLowerInvariant();
+            if (keys.Length == 0) return new Dictionary<string, string>();
+            var serializer = new JavaScriptSerializer();
+            using (var content = new StringContent(serializer.Serialize(new { keys }), Encoding.UTF8, "application/json"))
+            using (var response = http.PostAsync(new Uri(endpoint, "/api/opportunities/quickbooks-send-links"),
+                content, stop.Token).GetAwaiter().GetResult())
+            {
+                response.EnsureSuccessStatusCode();
+                return serializer.Deserialize<Dictionary<string, string>>(
+                    response.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+            }
         }
 
         private string OrderNetAmount(dynamic rp, string ticket, XElement order, Dictionary<string, string> kinds)
@@ -275,25 +274,20 @@ namespace QuickBooksServiceHost
                 request => (string)rp.ProcessRequest(ticket, request));
         }
 
-        private static string WorkbenchMarker(XElement order)
+        private void Notify(dynamic rp, string ticket, XElement order, Dictionary<string, string> itemKinds,
+            IDictionary<string, string> receipts, string memoEstimateId)
         {
-            var ids = new HashSet<string>();
-            foreach (var field in order.Elements("Memo").Concat(order.Descendants("SalesOrderLineRet").Elements("Desc")))
-                foreach (Match match in Marker.Matches(field.Value)) ids.Add(match.Value);
-            return ids.Count == 1 ? ids.Single() : null;
-        }
-
-        private void Notify(object rp, string ticket, XElement order, Dictionary<string, string> itemKinds)
-        {
-            string marker = WorkbenchMarker(order);
             string txn = (string)order.Element("TxnID");
-            if (marker == null || string.IsNullOrEmpty(txn)) return;
+            if (string.IsNullOrEmpty(txn)) return;
+            string marker = OpportunityDocumentQuery.MatchOrder(order, TransactionKey, receipts,
+                request => (string)rp.ProcessRequest(ticket, request), memoEstimateId);
+            if (marker == null) return;
             string key = TransactionKey(txn);
             string json = new JavaScriptSerializer().Serialize(new
             {
                 marker,
                 order_key = key,
-                net_amount = OrderNetAmount(rp, ticket, order, itemKinds),
+                net_amount = OrderNetAmount((object)rp, ticket, order, itemKinds),
                 reference = (string)order.Element("RefNumber"),
                 date = (string)order.Element("TxnDate")
             });

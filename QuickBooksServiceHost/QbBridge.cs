@@ -48,7 +48,8 @@ namespace QuickBooksServiceHost
                 CommercialTermsHandler.Handle,
                 CustomerCommercialTermsHandler.Handle,
                 QuoteNumberAdminHandler.HandleReconciliation,
-                QuoteNumberAdminHandler.HandleCompanyIdentity);
+                QuoteNumberAdminHandler.HandleCompanyIdentity,
+                json => SubmitQuoteHandler.HandleLinked(json, LogQuoteSubmission));
 
             var listener = new HttpListener();
             listener.Prefixes.Add($"http://127.0.0.1:{port}/");

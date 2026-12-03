@@ -310,6 +310,7 @@ namespace QBRequestLibrary
                 Data = salesOrderRet == null ? null : new QBTransactionIdentity
                 {
                     TransactionId = salesOrderRet.TxnID?.GetValue(),
+                    TransactionKey = _connection.TransactionKey(salesOrderRet.TxnID?.GetValue()),
                     AssignedReference = salesOrderRet.RefNumber?.GetValue()
                 }
             };
@@ -373,6 +374,7 @@ namespace QBRequestLibrary
                 Data = estimateRet == null ? null : new QBTransactionIdentity
                 {
                     TransactionId = estimateRet.TxnID?.GetValue(),
+                    TransactionKey = _connection.TransactionKey(estimateRet.TxnID?.GetValue()),
                     AssignedReference = estimateRet.RefNumber?.GetValue()
                 }
             };
@@ -467,7 +469,8 @@ namespace QBRequestLibrary
                 references.Add(new QBEstimateReference
                 {
                     Reference = reference,
-                    TransactionId = estimate.TxnID?.GetValue()
+                    TransactionId = estimate.TxnID?.GetValue(),
+                    TransactionKey = numericScan ? null : _connection.TransactionKey(estimate.TxnID?.GetValue())
                 });
             }
 

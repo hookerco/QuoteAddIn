@@ -18,6 +18,14 @@ namespace QuickBooksServiceHost
     {
         static void Main(string[] args)
         {
+            if (args.Length == 1 && args[0] == "--customer-pdf-worker")
+            {
+                var worker = new Thread(CustomerPdfWorker.Run);
+                worker.SetApartmentState(ApartmentState.STA);
+                worker.Start();
+                worker.Join();
+                return;
+            }
             if (args.Length == 1 && args[0] == "--opportunity-sync-only")
             {
                 using (var watcher = OpportunityWatcher.Start())

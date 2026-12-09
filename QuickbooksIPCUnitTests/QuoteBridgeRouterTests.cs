@@ -244,6 +244,18 @@ namespace QuickbooksIPCUnitTests
             Assert.AreEqual("GET, POST, OPTIONS", forbidden.Headers["Access-Control-Allow-Methods"]);
         }
 
+        [TestCase("GET")]
+        [TestCase("POST")]
+        public void CustomerPdf_RequiresBridgeAuthorization(string method)
+        {
+            var router = OkRouter();
+            Assert.AreEqual(403, router.Route(method, "/customer-pdf/v1", "", null).StatusCode);
+            var response = router.Route(method, "/customer-pdf/v1", Token, null);
+            Assert.AreEqual(200, response.StatusCode);
+            StringAssert.Contains("\"customer_pdf\":1", response.Body);
+            Assert.AreEqual(404, router.Route("GET", "/customer-pdf/v2", Token, null).StatusCode);
+        }
+
         [Test]
         public void Ping_WithValidToken_ReturnsContractVersion()
         {

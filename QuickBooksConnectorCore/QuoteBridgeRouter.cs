@@ -124,6 +124,11 @@ namespace QuickBooksConnectorCore
                 return Json(403, headers, ErrorBody("forbidden", "bad or missing token"));
             }
 
+            if (path == "/customer-pdf/v1" && (method == "GET" || method == "POST"))
+            {
+                return Json(200, headers, "{\"customer_pdf\":1}");
+            }
+
             if (path == "/ping")
             {
                 return Json(200, headers, "{\"reply\":\"ok\",\"contract_version\":" + ContractVersion + "}");

@@ -24,6 +24,7 @@ namespace QuickBooksServiceHost
     {
         private readonly HttpListener _listener;
         private readonly QuoteBridgeRouter _router;
+        private readonly CustomerPdfRenderer _pdf = new CustomerPdfRenderer();
 
         private QbBridge(HttpListener listener, QuoteBridgeRouter router)
         {
@@ -81,6 +82,7 @@ namespace QuickBooksServiceHost
             {
                 _listener.Stop();
                 _listener.Close();
+                _pdf.Dispose();
             }
             catch
             {
@@ -112,6 +114,27 @@ namespace QuickBooksServiceHost
             {
                 string path = ctx.Request.Url.AbsolutePath;
                 string token = ctx.Request.Headers[QuoteBridgeRouter.TokenHeaderName];
+                if (path == "/customer-pdf/v1" && ctx.Request.HttpMethod == "POST")
+                {
+                    var auth = _router.Route("POST", path, token, null);
+                    if (auth.StatusCode != 200) { Write(ctx.Response, auth); return; }
+                    try
+                    {
+                        var data = _pdf.Render(ReadBinaryBody(ctx.Request));
+                        foreach (var header in auth.Headers)
+                            ctx.Response.AddHeader(header.Key, header.Value);
+                        ctx.Response.ContentType = "application/pdf";
+                        ctx.Response.ContentLength64 = data.Length;
+                        ctx.Response.OutputStream.Write(data, 0, data.Length);
+                        ctx.Response.Close();
+                    }
+                    catch
+                    {
+                        Write(ctx.Response, new BridgeHttpResponse(503,
+                            "{\"kind\":\"local_pdf_unavailable\"}", auth.Headers));
+                    }
+                    return;
+                }
                 if (path == "/save-file" && string.Equals(
                     ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
                 {
